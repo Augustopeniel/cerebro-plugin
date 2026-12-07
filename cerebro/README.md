@@ -19,6 +19,12 @@ Customize → Connectors → **Add custom connector** → endereço `https://cer
 - `/cerebro:instalar`, `/cerebro:desinstalar`;
 - `/cerebro:cofre`: o cofre de senhas deste aparelho.
 
+## Ganchos e roteiros
+- **Início de sessão:** põe as regras do cérebro no contexto e, se a sessão anterior deste Claude terminou, pede para conferir com `session_status` se ficou algo sem fechar.
+- **Antes de compactar:** instrui o resumo da compactação a guardar o que já foi gravado no cérebro e o que ainda falta gravar. Nunca bloqueia a compactação.
+- **Fim de sessão:** só grava um marcador local (quando, por quê, em que pasta), lido pelo próximo início. Não fala com o servidor.
+- **Skills `roteiro-*`:** uma por roteiro do cérebro, geradas por `python -m cerebro.export.skills`. O Claude as escolhe pela descrição (título, Resumo e gatilhos do roteiro); os passos ficam no cérebro e são lidos de lá.
+
 ## Cofre de senhas (MCP local `cofre`)
 O valor de uma credencial nunca passa pela conversa: o broker local entrega direto ao destino (digitar, copiar, o ambiente de um comando, outro MCP) e o Claude vê só os nomes.
 - **Vincular o aparelho:** `/cerebro:cofre` (ou a ferramenta `pair`). O código aparece num aviso na sua tela, nunca na conversa, junto com duas impressões das chaves (`ABCD-EF01-…`), uma do servidor e uma do aparelho. O portal abre; aprove logado, com o autenticador, **só se as impressões forem as mesmas que o portal mostra**.

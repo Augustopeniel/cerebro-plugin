@@ -2,13 +2,45 @@
   "hooks": {
     "SessionStart": [
       {
-        "matcher": "startup|resume|clear|compact",
+        "matcher": "startup|resume|clear|compact|fork",
         "hooks": [
           {
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/bin/cerebro-plugin",
-            "args": ["sessao", "${CLAUDE_PLUGIN_DATA}"],
+            "args": [
+              "sessao",
+              "${CLAUDE_PLUGIN_DATA}"
+            ],
             "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "matcher": "manual|auto",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/cerebro-plugin",
+            "args": [
+              "compactar"
+            ],
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/cerebro-plugin",
+            "args": [
+              "fim",
+              "${CLAUDE_PLUGIN_DATA}"
+            ]
           }
         ]
       }
@@ -20,7 +52,9 @@
           {
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/bin/cerebro-plugin",
-            "args": ["guarda"],
+            "args": [
+              "guarda"
+            ],
             "timeout": 15
           }
         ]

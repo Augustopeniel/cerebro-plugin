@@ -23,6 +23,8 @@ const (
 // Hook de início de sessão: o que sai no stdout entra no contexto do Claude. Prepara este
 // Claude sozinho (bloco do CLAUDE.md, com backup) e adianta o download do que o cofre usa.
 func (p *perfil) sessao() int {
+	entrada := lerEntrada(os.Stdin)
+	fmt.Print(p.avisoSessaoAnterior(time.Now(), entrada.Source))
 	v := p.versaoDoBloco()
 	_, err := os.Stat(filepath.Join(p.dados, semBloco))
 	tirado := err == nil

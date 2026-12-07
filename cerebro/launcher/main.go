@@ -6,6 +6,8 @@
 // Uso:
 //
 //	cerebro-plugin sessao [pasta-dados]           (hook de início de sessão)
+//	cerebro-plugin compactar                       (hook PreCompact: instrução do resumo)
+//	cerebro-plugin fim [pasta-dados]               (hook SessionEnd: marcador local)
 //	cerebro-plugin guarda                          (hook PreToolUse do terminal)
 //	cerebro-plugin cofre <args…>                   (MCP e comandos do cofre local)
 //	cerebro-plugin preparar [pasta-dados]          (baixa o que o cofre precisa)
@@ -38,13 +40,17 @@ func rodar(args []string) int {
 	// só estes recebem a pasta de dados como 1º argumento; os outros a leem do ambiente
 	dados := ""
 	switch cmd {
-	case "sessao", "preparar", "instalar-bloco", "desinstalar-bloco", "backup":
+	case "sessao", "fim", "preparar", "instalar-bloco", "desinstalar-bloco", "backup":
 		dados = primeiro(args)
 	}
 	p := novoPerfil(dados)
 	switch cmd {
 	case "sessao":
 		return p.sessao()
+	case "compactar":
+		return p.compactar(os.Stdin, os.Stdout)
+	case "fim":
+		return p.fim(os.Stdin)
 	case "guarda":
 		return guarda(os.Stdin, os.Stderr)
 	case "cofre":
@@ -75,7 +81,7 @@ func rodar(args []string) int {
 			return 0
 		}
 	}
-	fmt.Println("uso: cerebro-plugin sessao | guarda | cofre <args> | preparar | diagnostico | inventario | instalar-bloco|desinstalar-bloco|backup <pasta-dados>")
+	fmt.Println("uso: cerebro-plugin sessao | compactar | fim | guarda | cofre <args> | preparar | diagnostico | inventario | instalar-bloco|desinstalar-bloco|backup <pasta-dados>")
 	return 2
 }
 
