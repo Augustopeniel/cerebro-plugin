@@ -1,4 +1,4 @@
-// Lançador do plugin `cerebro` (contrato 2.2): um binário só, sem dependências, para macOS,
+// Lançador do plugin `cerebro` (contrato 2.3): um binário só, sem dependências, para macOS,
 // Linux e Windows. Faz o início de sessão, o bloco do CLAUDE.md global, o inventário, o
 // diagnóstico, a guarda do terminal e sobe o cofre local baixando sozinho o que ele precisa
 // (uv e Python), sem nada instalado antes na máquina.
@@ -21,7 +21,7 @@ import (
 )
 
 // versão do contrato que este plugin conhece (cerebro.core.contract)
-const contrato = "2.2"
+const contrato = "2.3"
 
 func main() {
 	if emModoAskpass() { // o ssh do conector do cofre chamando (askpass.go)

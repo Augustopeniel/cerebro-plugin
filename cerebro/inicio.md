@@ -1,4 +1,4 @@
-# Cérebro (plugin `cerebro`, contrato v2.2)
+# Cérebro (plugin `cerebro`, contrato v2.3)
 
 **Antes de responder, chame `load_context` do MCP `cerebro`** e siga as regras que vierem nele. Se o cérebro pedir login, explique ao usuário em palavras simples: digite `/mcp`, escolha `plugin:cerebro:cerebro` e clique em Authenticate; o navegador abre o portal para entrar e escolher o cérebro.
 
