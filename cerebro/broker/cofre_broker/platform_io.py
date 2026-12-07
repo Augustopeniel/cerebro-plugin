@@ -32,6 +32,9 @@ IS_MAC = sys.platform == "darwin"
 IS_WINDOWS = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
 POPUP_TIMEOUT_S = 300
+# teto do texto de um popup (C11): parte dele vem do agente (argumentos do `run`, comando do
+# ssh); um texto enorme empurraria os botões e o aviso para fora da tela
+POPUP_TEXT_MAX = 1800
 
 # o foco não pode estar num terminal ou no próprio Claude: o valor iria parar na conversa
 TYPING_DENYLIST = frozenset(
@@ -158,6 +161,20 @@ var deny = $.NSProcessInfo.processInfo.environment.objectForKey("COFRE_DENY").js
 if (deny.indexOf(front.toLowerCase()) >= 0) { "BLOCKED:" + front; }
 else { events.keystroke(text); "OK"; }
 """
+# copiar marcando o conteúdo como senha (C5): gerenciadores de área de transferência e o
+# Universal Clipboard não guardam nem sincronizam o que vem com ConcealedType/TransientType
+# (nspasteboard.org). O valor chega pelo stdin, como no digitar.
+_JXA_COPY_CONCEALED = """
+ObjC.import("AppKit");
+var data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+var text = $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding);
+var pb = $.NSPasteboard.generalPasteboard;
+pb.clearContents;
+var ok = pb.setStringForType(text, $.NSPasteboardTypeString);
+pb.setStringForType($(""), $("org.nspasteboard.ConcealedType"));
+pb.setStringForType($(""), $("org.nspasteboard.TransientType"));
+ok ? "OK" : "FALHOU";
+"""
 # o app na frente, sem pedir permissão de Acessibilidade (o popup do código mostra qual é)
 _JXA_FRONTMOST = (
     'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.frontmostApplication.localizedName.js'
@@ -208,6 +225,20 @@ _PS_INFO = (
 _PS_COPY = (
     "$b = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); "
     "Set-Clipboard -Value ([System.Text.Encoding]::UTF8.GetString($b))"
+)
+# a mesma coisa no Windows: fora do histórico (Win+V), da nuvem e dos monitores de área de
+# transferência; se falhar, o Set-Clipboard de sempre
+_PS_COPY_CONCEALED = (
+    "Add-Type -AssemblyName System.Windows.Forms; "
+    "$b = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); "
+    "$d = New-Object System.Windows.Forms.DataObject; "
+    "$d.SetText([System.Text.Encoding]::UTF8.GetString($b), "
+    "[System.Windows.Forms.TextDataFormat]::UnicodeText); "
+    "foreach ($f in 'CanIncludeInClipboardHistory', 'CanUploadToCloudClipboard') { "
+    "$d.SetData($f, (New-Object System.IO.MemoryStream(,[byte[]](0,0,0,0)))) }; "
+    "$d.SetData('ExcludeClipboardContentFromMonitorProcessing', "
+    "(New-Object System.IO.MemoryStream(,[byte[]](0,0,0,0)))); "
+    "[System.Windows.Forms.Clipboard]::SetDataObject($d, $true); 'OK'"
 )
 _PS_PASTE = (
     "$t = Get-Clipboard -Raw; if ($t -ne $null) { "
@@ -322,11 +353,24 @@ def _win_type(text: str, deny: frozenset[str] = TYPING_DENYLIST) -> None:
 # ------------------------------------------------------- interface comum ----
 
 
+def popup_text(message: str) -> str:
+    """O texto que vai ao popup: sem caracteres de controle (exceto quebra de linha e tab),
+    sem os que invertem a direção do texto, e com teto. Corta no meio e avisa."""
+    clean = "".join(
+        ch for ch in unicodedata.normalize("NFC", str(message))
+        if ch in "\n\t" or (unicodedata.category(ch) not in ("Cc", "Cf"))
+    )  # fmt: skip
+    if len(clean) > POPUP_TEXT_MAX:
+        keep = POPUP_TEXT_MAX - 60
+        clean = clean[: keep // 2] + "\n… (texto cortado) …\n" + clean[-keep // 2 :]
+    return clean
+
+
 def _dialog_env(title: str, message: str) -> dict[str, str]:
     # NFC: caminhos do macOS vêm com acento decomposto ("Financ¸as" no diálogo)
     return {
-        "COFRE_DLG_TITLE": unicodedata.normalize("NFC", title),
-        "COFRE_DLG_MSG": unicodedata.normalize("NFC", message),
+        "COFRE_DLG_TITLE": popup_text(title)[:120],
+        "COFRE_DLG_MSG": popup_text(message),
     }
 
 
@@ -343,6 +387,7 @@ def _linux(kind: str, title: str, message: str) -> tuple[bool, str]:
     tool = _linux_dialog()
     if tool is None:
         raise _unsupported("popup")
+    title, message = popup_text(title)[:120], popup_text(message)
     if tool == "zenity":
         flags = {
             "senha": ["--entry", "--hide-text", f"--text={message}"],
@@ -390,6 +435,7 @@ def _linux_choose(title: str, message: str) -> str | None:
     tool = _linux_dialog()
     if tool is None:
         raise _unsupported("popup")
+    title, message = popup_text(title)[:120], popup_text(message)
     if tool == "zenity":
         # o botão extra sai com código 1 e escreve o rótulo no stdout
         labels = [f"--ok-label={ONCE}", f"--cancel-label={DENY}", f"--extra-button={ALLOW}"]
@@ -534,11 +580,14 @@ def copy_clipboard(secret: str, ttl: int) -> None:
     """Copia e agenda a limpeza depois de `ttl` s, neste processo (o valor não vai para outro
     processo nem fica no ambiente de ninguém). Se a pessoa copiar outra coisa antes, não mexe."""
     if IS_MAC:
-        r = _run(["pbcopy"], stdin=secret, extra_env=_UTF8, timeout=10)
-        ok = r is not None and r.returncode == 0
+        ok = _osascript_js(_JXA_COPY_CONCEALED, _UTF8, stdin=secret) == "OK"
+        if not ok:  # sem o AppKit pelo osascript: o pbcopy de antes (sem a marca de senha)
+            r = _run(["pbcopy"], stdin=secret, extra_env=_UTF8, timeout=10)
+            ok = r is not None and r.returncode == 0
     elif IS_WINDOWS:
         packed = base64.b64encode(secret.encode("utf-8")).decode()
-        ok = _powershell(_PS_COPY, stdin=packed) is not None
+        ok = _powershell(_PS_COPY_CONCEALED, stdin=packed) == "OK"
+        ok = ok or _powershell(_PS_COPY, stdin=packed) is not None
     elif IS_LINUX and (cmd := _linux_clip(copy=True)):
         r = _run(cmd, stdin=secret, timeout=10)
         ok = r is not None and r.returncode == 0

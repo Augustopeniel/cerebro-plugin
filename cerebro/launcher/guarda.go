@@ -77,6 +77,10 @@ var regrasDoTodo = []regra{
 	// teclado ou mouse pelo terminal aprovaria no lugar dela
 	{padrao: regexp.MustCompile(`(?i)\bcliclick\b|\bxdotool\s+(?:\S+\s+)*(?:key|click|type|mousedown|mouseup)\b|\bydotool\b|SendKeys|\bSendWait\b|\bmouse_event\b|\bkeybd_event\b|\bSendInput\b|InvokePattern|\bAppActivate\b`),
 		motivo: "simular teclado ou clique aprovaria uma caixa do cofre no lugar do usuário"},
+	// um popup que pede texto escondido imitaria o do cofre (senha do cofre, código do
+	// autenticador) e entregaria ao agente o que a pessoa digitasse
+	{padrao: regexp.MustCompile(`(?is)\bosascript\b.*\bhidden answer\b|\bzenity\b.*(?:--password\b|--hide-text\b)|\bkdialog\b.*--password\b|\bGet-Credential\b|\bRead-Host\b.*-AsSecureString|\bPromptForCredential\b`),
+		motivo: "um popup pedindo texto escondido imitaria o do cofre (senha ou código) e o agente leria o que fosse digitado"},
 }
 
 const mensagemDaGuarda = "Bloqueado pelo cofre do cérebro: %s. O Claude nunca lê segredo cru. Use as " +

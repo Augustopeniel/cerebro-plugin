@@ -28,7 +28,7 @@ NAME = "cerebro-cofre"
 # uma janela de cmd para cada filho; fechá-la mata o ssh.
 NO_WINDOW: dict = {"creationflags": 0x08000000} if os.name == "nt" else {}  # CREATE_NO_WINDOW
 
-VERSION = "2.10.1"
+VERSION = "2.11.0"
 PROTOCOL_FALLBACK = "2025-06-18"
 DEFAULT_URL = "https://cerebro.ogidoc.com"
 CONFIG_FILE = "cofre.json"

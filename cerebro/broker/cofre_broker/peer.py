@@ -10,7 +10,10 @@ aprovou com o código do autenticador.
 
 Não é uma barreira absoluta contra quem roda código como o mesmo usuário (ele pode, por exemplo,
 mudar um módulo importado pelo script): é uma camada que tira o atalho de "conectar no socket e
-pedir". O Windows (named pipe) ainda não tem a conferência: a impressão sai "sem-conferencia".
+pedir". No Windows (named pipe, 2.11+) o broker pergunta ao sistema o processo cliente do pipe
+(`GetNamedPipeClientProcessId`) e lê o executável e a linha de comando dele; o ambiente de outro
+processo o Windows não mostra sem ler a memória dele, então ali as variáveis de injeção não
+entram na impressão.
 """
 
 from __future__ import annotations
@@ -82,6 +85,142 @@ def peer_pid(conn: socket.socket) -> int | None:
     return None
 
 
+def pipe_peer_pid(conn: Any) -> int | None:
+    """O processo do outro lado de uma conexão do `multiprocessing`: no Windows, o cliente do
+    named pipe; no macOS/Linux (canal `mp` dos testes), o par do socket Unix. None se o sistema
+    não disser."""
+    try:
+        handle = conn.fileno()
+    except (OSError, ValueError, AttributeError):
+        return None
+    if os.name == "nt":
+        return _win_pipe_client_pid(handle)
+    try:
+        sock = socket.socket(fileno=os.dup(handle))
+    except OSError:
+        return None
+    try:
+        return peer_pid(sock)
+    finally:
+        sock.close()
+
+
+def _win_pipe_client_pid(handle: int) -> int | None:
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    kernel32.GetNamedPipeClientProcessId.argtypes = [
+        wintypes.HANDLE, ctypes.POINTER(wintypes.ULONG)
+    ]  # fmt: skip
+    kernel32.GetNamedPipeClientProcessId.restype = wintypes.BOOL
+    pid = wintypes.ULONG(0)
+    if not kernel32.GetNamedPipeClientProcessId(handle, ctypes.byref(pid)):
+        return None
+    return int(pid.value) or None
+
+
+def split_windows_command_line(text: str) -> list[str]:
+    """A linha de comando do Windows em argumentos, pelas regras do CommandLineToArgvW / CRT
+    (barras antes de aspas, aspas dobradas dentro de aspas). O 1º (o programa) vai até o
+    próximo espaço ou até fechar as aspas, sem escapes."""
+    args: list[str] = []
+    i, n = 0, len(text)
+    while i < n and text[i] in " \t":
+        i += 1
+    if i >= n:
+        return args
+    if text[i] == '"':
+        end = text.find('"', i + 1)
+        end = n if end < 0 else end
+        args.append(text[i + 1 : end])
+        i = end + 1
+    else:
+        start = i
+        while i < n and text[i] not in " \t":
+            i += 1
+        args.append(text[start:i])
+    while True:
+        while i < n and text[i] in " \t":
+            i += 1
+        if i >= n:
+            return args
+        current: list[str] = []
+        quoted = False
+        while i < n and (quoted or text[i] not in " \t"):
+            if text[i] == "\\":
+                start = i
+                while i < n and text[i] == "\\":
+                    i += 1
+                count = i - start
+                if i < n and text[i] == '"':
+                    current.append("\\" * (count // 2))
+                    if count % 2:
+                        current.append('"')
+                        i += 1
+                else:
+                    current.append("\\" * count)
+            elif text[i] == '"':
+                if quoted and i + 1 < n and text[i + 1] == '"':
+                    current.append('"')
+                    i += 2
+                else:
+                    quoted = not quoted
+                    i += 1
+            else:
+                current.append(text[i])
+                i += 1
+        args.append("".join(current))
+
+
+def _procargs_windows(pid: int) -> tuple[str, list[str], list[str]]:
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    ntdll = ctypes.WinDLL("ntdll")  # type: ignore[attr-defined]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)
+    ]  # fmt: skip
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    ntdll.NtQueryInformationProcess.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG,
+        ctypes.POINTER(wintypes.ULONG),
+    ]  # fmt: skip
+    ntdll.NtQueryInformationProcess.restype = ctypes.c_long
+
+    class UnicodeString(ctypes.Structure):
+        _fields_ = [("Length", wintypes.USHORT), ("MaximumLength", wintypes.USHORT),
+                    ("Buffer", ctypes.c_void_p)]  # fmt: skip
+
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        raise OSError(ctypes.get_last_error(), "OpenProcess")  # type: ignore[attr-defined]
+    try:
+        size = wintypes.DWORD(32768)
+        image = ctypes.create_unicode_buffer(size.value)
+        if not kernel32.QueryFullProcessImageNameW(handle, 0, image, ctypes.byref(size)):
+            raise OSError(ctypes.get_last_error(), "QueryFullProcessImageNameW")  # type: ignore[attr-defined]
+        process_command_line_information = 60  # Windows 8.1+
+        needed = wintypes.ULONG(0)
+        ntdll.NtQueryInformationProcess(
+            handle, process_command_line_information, None, 0, ctypes.byref(needed)
+        )
+        if not needed.value:
+            raise OSError(0, "NtQueryInformationProcess (tamanho)")
+        buffer = ctypes.create_string_buffer(needed.value)
+        status = ntdll.NtQueryInformationProcess(
+            handle, process_command_line_information, buffer, needed, ctypes.byref(needed)
+        )
+        if status != 0:
+            raise OSError(status, "NtQueryInformationProcess")
+        found = UnicodeString.from_buffer(buffer)
+        line = ctypes.wstring_at(found.Buffer, found.Length // 2) if found.Buffer else ""
+        return image.value, split_windows_command_line(line), []
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def _sha256(path: str) -> str:
     st = os.stat(path)
     key = (path, st.st_size, st.st_mtime_ns)
@@ -139,6 +278,8 @@ def identify(pid: int) -> Peer | None:
             exe, argv, env = _procargs_darwin(pid)
         elif sys.platform.startswith("linux"):
             exe, argv, env = _procargs_linux(pid)
+        elif os.name == "nt":
+            exe, argv, env = _procargs_windows(pid)
         else:
             return None
         exe = os.path.realpath(exe)
@@ -158,6 +299,15 @@ def identify(pid: int) -> Peer | None:
         return Peer(pid, exe, tuple(argv), tuple(sorted(injected)), tuple(files), _sha256(exe))
     except (OSError, ValueError, struct.error, IndexError):
         return None
+
+
+def binary_fingerprint(path: str) -> tuple[str, str]:
+    """Impressão de um executável do `run`: o caminho resolvido e o SHA-256 do arquivo (um
+    script conta pelo próprio conteúdo). Devolve (impressão, sha256)."""
+    real = os.path.realpath(path)
+    digest = _sha256(real)
+    raw = json.dumps({"exe": real, "exe_sha256": digest}, sort_keys=True).encode()
+    return hashlib.sha256(raw).hexdigest(), digest
 
 
 def describe_unknown() -> dict[str, Any]:

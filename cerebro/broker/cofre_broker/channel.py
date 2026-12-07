@@ -102,12 +102,22 @@ def admin_request(key: bytes, action: str, **args: Any) -> dict[str, Any]:
     }
 
 
+def _own_pythons() -> frozenset[str]:
+    """O Python deste broker. No Windows, o `python.exe` do venv é um lançador que roda o
+    Python base como filho (quem conecta no pipe é o filho): vale o base também."""
+    found = {os.path.realpath(sys.executable)}
+    base = getattr(sys, "_base_executable", "")
+    if os.name == "nt" and base:
+        found.add(os.path.realpath(base))
+    return frozenset(os.path.normcase(f) for f in found)
+
+
 def _broker_process(peer: PEER.Peer | None) -> bool:
     """O broker de outra sessão ou a linha de comando: o mesmo Python (de verdade) rodando
     `-m cofre_broker.cli mcp|pair|status`, sem variável que injete código."""
     return bool(
         peer is not None
-        and peer.exe == os.path.realpath(sys.executable)
+        and os.path.normcase(peer.exe) in _own_pythons()
         and peer.is_module("cofre_broker.cli", frozenset({"mcp", "pair", "status", "fundo"}))
     )
 
@@ -152,7 +162,8 @@ class ChannelServer:
 
     def respond(self, data: bytes, peer: PEER.Peer | None = None, checked: bool = False) -> bytes:
         """`peer`: o processo do outro lado, visto pelo kernel; `checked`: o canal sabe dizer
-        quem é (socket Unix no macOS/Linux). No named pipe do Windows, `checked` é falso."""
+        quem é (socket Unix no macOS/Linux; named pipe do Windows desde a 2.11). Só com
+        `checked` falso (o sistema não disse o pid) a entrega sai "sem conferência"."""
         try:
             request = json.loads(data.decode("utf-8"))
             if not isinstance(request, dict):
@@ -220,6 +231,17 @@ class ChannelServer:
                 raise BrokerError("este broker é de uma sessão do Claude: não para pelo canal")
             threading.Timer(0.2, self.on_stop).start()  # responde antes de sair
             return {"parando": True}
+        if action == "pair_start":
+            # o código e as impressões não voltam pelo canal (quem pede pode ser um processo ao
+            # alcance do agente): o broker que pareia mostra o aviso na tela ele mesmo
+            started = self.broker.pair_start(**args)
+            if started.get("already"):
+                return started
+            self.broker.ui.open_url(started["link"])
+            self.broker.ui.show_info(
+                "Cofre do cérebro — vincular aparelho", Broker.pairing_message(started)
+            )
+            return {"new": started.get("new"), "expires": started.get("expires"), "shown": True}
         if action == "tool":
             if self.tool_runner is None:
                 raise BrokerError("este broker não atende ferramentas")
@@ -339,7 +361,14 @@ class ChannelServer:
             if conn.poll(30):
                 data = conn.recv_bytes(MAX_REQUEST)
                 if data:
-                    conn.send_bytes(self.respond(data))
+                    # quem está do outro lado do pipe (C1 no Windows): sem isso, um programa
+                    # aprovado uma vez valia para qualquer processo do usuário
+                    pid = PEER.pipe_peer_pid(conn)
+                    if pid is None:
+                        C.log("canal: o sistema não disse o processo do pipe (sem conferência)")
+                        conn.send_bytes(self.respond(data))
+                    else:
+                        conn.send_bytes(self.respond(data, PEER.identify(pid), checked=True))
         except (EOFError, OSError):
             pass
         finally:

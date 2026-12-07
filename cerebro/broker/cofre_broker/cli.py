@@ -29,9 +29,11 @@ def _pair(args: argparse.Namespace) -> int:
     if started.get("already"):
         print(f"já vinculado: {started.get('name')} ({started.get('device')}); use --force")
         return 0
-    # o código e as impressões só na tela (o terminal pode estar ao alcance do Claude)
-    P.open_url(started["link"])
-    P.show_info("Cofre do cérebro — vincular aparelho", Broker.pairing_message(started))
+    # o código e as impressões só na tela (o terminal pode estar ao alcance do Claude); pelo
+    # canal, o broker que atende já mostrou (o código não volta para cá)
+    if not started.get("shown"):
+        P.open_url(started["link"])
+        P.show_info("Cofre do cérebro — vincular aparelho", Broker.pairing_message(started))
     print(
         "Código e impressões das chaves mostrados num aviso na tela: confira as impressões com "
         "as do portal antes de aprovar.\nEsperando a aprovação…",

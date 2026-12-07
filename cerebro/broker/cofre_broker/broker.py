@@ -40,6 +40,7 @@ from typing import Any
 
 from . import config as C
 from . import envfile, ssh_connector
+from . import peer as PEER
 from . import platform_io as P
 from .keystore import Keystore, default_keystore
 from .mask import masked_output
@@ -546,7 +547,8 @@ class Broker:
         )
         client = self.client()
         share_pairs = [[int(s["id"]), int(s["usuario_id"])] for s in shares]
-        team_pairs = [[int(t["time"]), int(t["usuario_id"])] for t in teams]
+        # o id do time é texto (`tm_…`): int() derrubava a aprovação de chaves de time
+        team_pairs = [[str(t["time"]), int(t["usuario_id"])] for t in teams]
         # dar acesso a outra pessoa pede o código sempre (uma caixa de OK o agente clicaria)
         try:
             return int(
@@ -651,7 +653,13 @@ class Broker:
     def replace(
         self, ref: str, value: str | None = None, generate: bool = False, length: int = 24
     ) -> dict[str, Any]:
+        """Valor novo (a versão anterior fica no histórico; volta pelo portal). O servidor só
+        aceita na sessão de confiança: sem o código de hoje, o popup pede antes."""
         client = self.client()
+        if not client.session:
+            self.unlock()
+        if not self.trusted():
+            self._session_code(client)
         return client.replace(ref, self._value(ref, value, generate, length).encode("utf-8"))
 
     def archive(self, ref: str) -> dict[str, Any]:
@@ -997,6 +1005,10 @@ class Broker:
         if not workdir.is_dir():
             raise BrokerError(f"pasta de trabalho não existe: {workdir}")
         real = os.path.realpath(program)
+        try:  # o binário de verdade: trocado no PATH (ou por cima), o servidor pede o código
+            fingerprint, digest = PEER.binary_fingerprint(program)
+        except OSError as exc:
+            raise BrokerError(f"não consegui ler o programa {program!r}: {exc}") from exc
         # .bat/.cmd no Windows passa pelo cmd.exe: os argumentos viram linguagem de shell; e um
         # nome inocente pode ser um atalho para um intérprete (o nome real também conta)
         risky = (
@@ -1007,13 +1019,16 @@ class Broker:
         head = (
             f"Rodar um comando com {', '.join(sorted(wanted))} no ambiente.\n\n"
             f"Programa: {program}" + (f" (→ {real})" if real != program else "") + "\n"
+            f"SHA-256: {digest[:16]}…\n"
             f"Argumentos: {shlex.join(command[1:])[:400] or '(nenhum)'}\n"
             f"Pasta: {workdir}"
         )
         if risky:
             head += f"\n\nAtenção: '{target}' executa o que receber e pode ler e mostrar o valor."
         with self._deliver_lock:
-            deliveries, _ = self._deliver_all(wanted, "ambiente", target, head, force=risky)
+            deliveries, _ = self._deliver_all(
+                wanted, "ambiente", target, head, force=risky, program=fingerprint
+            )
         values = [d.value for d in deliveries.values()]
         env = dict(os.environ) | {n: d.value.decode("utf-8") for n, d in deliveries.items()}
         limit = max(1, min(int(timeout or 120), RUN_TIMEOUT_MAX))

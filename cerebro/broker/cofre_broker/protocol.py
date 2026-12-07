@@ -124,10 +124,35 @@ def signed_payload(method: str, path: str, timestamp: int, body: bytes) -> bytes
     return f"cofre/{FORMAT}/pedido\n{method.upper()}\n{path}\n{timestamp}\n{digest}".encode()
 
 
+def signed_payload_v2(
+    method: str, path: str, timestamp: int, body: bytes, device: str, session: str
+) -> bytes:
+    """Igual a `cerebro.core.vault.signing_payload_v2`: também o aparelho e o hash da sessão."""
+    digest = hashlib.sha256(body).hexdigest()
+    sess = hashlib.sha256(session.encode()).hexdigest() if session else "-"
+    return (
+        f"cofre/{FORMAT}/pedido2\n{method.upper()}\n{path}\n{timestamp}\n{digest}\n{device}\n{sess}"
+    ).encode()
+
+
+# piso da derivação (igual a `cerebro.core.vault.KDF_PARAMS`): parâmetros mais fracos vindos do
+# servidor (ou de quem estiver no caminho) são recusados
+KDF_FLOOR = {"tempo": 3, "memoria_kib": 65536, "tamanho": 32}
+
+
 def derive(password: str, salt: bytes, params: dict[str, Any]) -> bytes:
     """Chave da senha do cofre (Argon2id), no aparelho. A senha nunca sai daqui."""
     if params.get("algoritmo") != "argon2id":
         raise VaultClientError(f"derivação desconhecida: {params.get('algoritmo')!r}")
+    try:
+        weak = any(int(params[k]) < floor for k, floor in KDF_FLOOR.items())
+        weak = weak or int(params["paralelismo"]) < 1 or len(salt) < 16
+    except (KeyError, TypeError, ValueError):
+        weak = True
+    if weak:
+        raise VaultClientError(
+            "parâmetros da senha do cofre abaixo do piso de segurança: nada foi enviado"
+        )
     return hash_secret_raw(
         password.encode("utf-8"),
         salt,
@@ -335,7 +360,7 @@ class Client:
         body = json.dumps(build(timestamp) | {"unico": secrets.token_hex(8)}).encode()
         path = API + op
         signature = Ed25519PrivateKey.from_private_bytes(self.keys.sign).sign(
-            signed_payload("POST", path, timestamp, body)
+            signed_payload_v2("POST", path, timestamp, body, self.device, self.session or "")
         )
         headers = {
             "content-type": "application/json",
