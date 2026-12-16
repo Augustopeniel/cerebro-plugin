@@ -1,7 +1,8 @@
 #!/bin/sh
-# Plugin `cerebro`: entrada do lançador nativo no macOS e no Linux (no Windows, o Claude Code e o
-# PowerShell acham sozinhos o bin/cerebro-plugin.exe). O lançador não depende de nada instalado:
-# veja launcher/main.go.
+# Plugin `cerebro`: entrada no macOS e no Linux (no Windows, o Claude Code acha sozinho o
+# bin/cerebro-plugin.exe, o lançador completo, que vem no pacote). Aqui o lançador fica
+# na pasta de dados do plugin, baixado dos Releases do repositório público e conferido pelo
+# SHA-256 fixado em nativo.txt. Sem rede, usa o de uma versão anterior. Veja launcher/main.go.
 RAIZ="$(cd "$(dirname "$0")/.." && pwd)"
 case "$(uname -s)" in
   Darwin) so=darwin ;;
@@ -14,4 +15,55 @@ case "$(uname -m)" in
   x86_64|amd64) arq=amd64 ;;
   *) echo "cerebro-plugin: processador sem suporte: $(uname -m)" >&2; exit 1 ;;
 esac
-exec "$RAIZ/nativo/cerebro-plugin-$so-$arq" "$@"
+nome="cerebro-plugin-$so-$arq"
+
+# pasta de dados: o argumento dos ganchos, a variável do Claude Code ou o padrão (como o lançador)
+expandida() { case "$1" in ''|'$'*|*'${'*) return 1 ;; esac; return 0; }
+dados=""
+case "$1" in
+  sessao|fim|preparar|instalar-bloco|desinstalar-bloco|backup) expandida "$2" && dados="$2" ;;
+esac
+[ -n "$dados" ] || { expandida "$CLAUDE_PLUGIN_DATA" && dados="$CLAUDE_PLUGIN_DATA"; }
+[ -n "$dados" ] || dados="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/data/cerebro-cerebro-vivo"
+
+base=$(awk '$1 == "base" { print $2 }' "$RAIZ/nativo.txt" 2>/dev/null)
+soma=$(awk -v n="$nome" '$2 == n && length($1) == 64 { print tolower($1) }' "$RAIZ/nativo.txt" 2>/dev/null)
+alvo="$dados/nativo/$(printf %.16s "$soma")/$nome"
+
+sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{ print $1 }'; }
+
+baixar() {
+  [ "$CEREBRO_SEM_DOWNLOAD" = 1 ] && { motivo="download desligado (CEREBRO_SEM_DOWNLOAD=1)"; return 1; }
+  [ -n "$base" ] && [ -n "$soma" ] || { motivo="nativo.txt sem a base ou sem $nome"; return 1; }
+  mkdir -p "$(dirname "$alvo")" && chmod 700 "$dados" "$dados/nativo" 2>/dev/null
+  tmp="$alvo.$$.tmp"
+  if ! curl -fsSL --retry 2 --max-time 120 --max-filesize 67108864 -o "$tmp" "$base/$nome" 2>/dev/null; then
+    rm -f "$tmp"; motivo="sem acesso a $base"; return 1
+  fi
+  if [ "$(sha256 "$tmp")" != "$soma" ]; then
+    rm -f "$tmp"; motivo="o lançador baixado não confere com o SHA-256 do plugin; nada foi instalado"; return 1
+  fi
+  chmod 700 "$tmp" && mv -f "$tmp" "$alvo"
+}
+
+# sem rede: o mais novo de uma versão anterior (o da pasta de dados, conferido quando veio, ou o
+# que vinha dentro de uma versão antiga do plugin, até a 2.13)
+anterior() {
+  ls -t "$dados"/nativo/*/"$nome" "$RAIZ"/../*/nativo/"$nome" 2>/dev/null | head -n 1
+}
+
+if [ ! -x "$alvo" ] && ! baixar; then
+  velho=$(anterior)
+  if [ -n "$velho" ] && [ -x "$velho" ]; then
+    echo "cerebro-plugin: usando o lançador anterior ($motivo)" >&2
+    alvo="$velho"
+  elif [ "$1" = sessao ]; then
+    printf '> O plugin `cerebro` não conseguiu baixar o lançador desta versão (%s); o cofre e a guarda do terminal voltam quando houver internet.\n\n' "$motivo"
+    echo 'Chame `load_context` do MCP `cerebro` antes de responder.'
+    exit 0
+  else
+    echo "cerebro-plugin: lançador indisponível: $motivo" >&2
+    exit 1
+  fi
+fi
+CEREBRO_PLUGIN_ROOT="$RAIZ" CEREBRO_ENTRADA=1 exec "$alvo" "$@"

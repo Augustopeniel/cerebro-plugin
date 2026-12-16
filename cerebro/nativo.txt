@@ -1,0 +1,6 @@
+# lançador de cada sistema: Releases do repositório público, conferido pelo SHA-256 (gerado por launcher/compilar.sh)
+base https://github.com/Augustopeniel/cerebro-plugin/releases/download/v3.0.0
+ea3bd5f0970a2a967dd193c9942ded63c4666b0473ccfccd1e95c341481527a0  cerebro-plugin-darwin-arm64
+ce4ce579f1df16b2fad9d56028cfbeeb503a7a66fb01bbbe09bb6c6d4c9134f1  cerebro-plugin-darwin-amd64
+3e9e075b3ebe61c2f9dd15894f8ad1cd613eb3af17c9b567445487dc4f51dbe3  cerebro-plugin-linux-amd64
+01d35394f20a4d4f0bb7a7d131a89db06fa691cc56530f63c172795dd2361496  cerebro-plugin-linux-arm64

@@ -1,6 +1,6 @@
 ---
 name: cofre
-description: Cofre de senhas deste aparelho (MCP local `cofre` do plugin) — vincular o aparelho, configurar, destravar e usar credenciais sem que o valor passe pela conversa, só com popups (sem janela nem formulário). Use quando o usuário falar de senha, credencial, chave de API, .env ou do cofre.
+description: "Cofre de senhas deste aparelho (MCP `cofre`): vincular, destravar e usar credenciais sem o valor passar pela conversa. Use ao falar de senha, credencial, chave de API ou .env."
 ---
 O cofre guarda as credenciais no servidor do cérebro, cifradas. O valor só sai pelo broker local (o MCP `cofre`, deste plugin) e vai direto ao destino: digitar num campo, copiar, o ambiente de um comando ou outro MCP local. **Você nunca vê um valor, e nunca deve vê-lo.**
 

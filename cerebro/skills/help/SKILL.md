@@ -1,6 +1,6 @@
 ---
 name: help
-description: Mostra a tabela com todos os comandos do cérebro (/cerebro:*), o que cada um faz e quando usar. Use quando o usuário pedir ajuda, a lista de comandos ou o que o cérebro sabe fazer.
+description: Lista os comandos /cerebro:* e quando usar cada um.
 ---
 Responda no idioma do usuário com esta tabela, exatamente nesta ordem, e nada mais além de uma linha final dizendo que `/cerebro:help` mostra a tabela de novo.
 

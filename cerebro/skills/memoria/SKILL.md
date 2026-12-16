@@ -1,12 +1,13 @@
 ---
 name: memoria
-description: Fecha a etapa no cérebro — grava o que mudou (decisões, aprendizados, andamento, ideias do usuário), registra a sessão e termina com o relatório de fechamento e o sinal de parada segura. Use no fim de cada etapa de trabalho e antes de compactar.
+description: "Fecha a etapa no cérebro: grava o que falta, registra a sessão e dá o relatório com o sinal de parada segura. Use no fim de cada etapa e antes de compactar."
 ---
 Feche esta etapa no cérebro, só sobre o que esta etapa mudou (sem varrer o cérebro nem reler notas inteiras). Se o cérebro tiver um guia de memória (`read_note('memoria')`), siga a seção de fechamento dele.
 
 1. Liste para você o que esta etapa produziu e ainda não foi gravado: decisões, aprendizados (o que custou tentativa), andamento de projeto, ideias e preferências do usuário.
 2. Grave cada item com as ferramentas do MCP `cerebro`:
    - `record_decision`, `record_learning`, `append_dated`, `create_note`, `update_section`, `update_fields`, `link_notes`;
+   - o portão recusa sem isto: `search` antes de criar (título repetido é recusado), `area`, link para nota que existe (`[[nota]]`), Resumo de 60 a 600 caracteres e a pasta do tipo; `record_decision` e `record_learning` aceitam `area` e `summary`;
    - prefira acrescentar (`append_dated`, `mode='acrescentar'`) a substituir; ao substituir, passe em `base_version` a versão que `read_note` mostrou (outras máquinas gravam no mesmo cérebro). Recusou por leitura velha: leia de novo e refaça;
    - dúvida de formato: `guia('gravar')`;
    - recusa: a mensagem diz a regra e como acertar; corrija e grave de novo.

@@ -1,6 +1,6 @@
 ---
 name: estado
-description: Mostra o que já foi gravado no cérebro desde o último fechamento e se é seguro compactar ou encerrar.
+description: O que já foi gravado no cérebro desde o último fechamento e se é seguro compactar.
 ---
 Chame `session_status` do MCP `cerebro`. O que aparece ali já está salvo no servidor.
 

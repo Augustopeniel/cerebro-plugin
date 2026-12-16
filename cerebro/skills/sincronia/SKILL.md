@@ -1,6 +1,6 @@
 ---
 name: sincronia
-description: Confere e aplica a fila de sincronia desta máquina (o "temporário do cérebro"): mudanças de configuração feitas numa máquina que a outra precisa repetir.
+description: 'Confere e aplica a fila de sincronia desta máquina (o "temporário do cérebro"): mudanças de configuração feitas numa máquina que a outra precisa repetir.'
 disable-model-invocation: true
 ---
 Identifique esta máquina (macOS = mac, Windows = windows). Fale com o usuário no idioma dele. Nada é aplicado sem o ok dele.
