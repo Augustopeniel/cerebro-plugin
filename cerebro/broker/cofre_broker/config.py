@@ -10,6 +10,7 @@ Variáveis reconhecidas:
   COFRE_BROKER_KEY     chave do canal local (padrão ~/.claude/cofre/broker.key, a do antigo)
   COFRE_CANAL          mp = força o canal multiprocessing (named pipe no Windows; testes)
   COFRE_CLIP_TTL       segundos até limpar a área de transferência (padrão 15)
+  COFRE_MULTIUSUARIO   1 = religa aprovações de times e compartilhamento (padrão: só o dono)
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ NAME = "cerebro-cofre"
 # uma janela de cmd para cada filho; fechá-la mata o ssh.
 NO_WINDOW: dict = {"creationflags": 0x08000000} if os.name == "nt" else {}  # CREATE_NO_WINDOW
 
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 PROTOCOL_FALLBACK = "2025-06-18"
 DEFAULT_URL = "https://cerebro.ogidoc.com"
 CONFIG_FILE = "cofre.json"
@@ -69,6 +70,13 @@ def socket_path() -> Path:
 def channel_key_path() -> Path:
     found = env("COFRE_BROKER_KEY")
     return _path(found) if found else OLD_DIR / "broker.key"
+
+
+def multi_user() -> bool:
+    """`cofre_multiusuario` (frente J): desligado por padrão, porque o cofre é só do dono. Sem
+    ele, `approvals` sai do catálogo e o destrave não procura pendências de outras pessoas.
+    `COFRE_MULTIUSUARIO=1` religa (o código continua aqui; nada foi apagado)."""
+    return env("COFRE_MULTIUSUARIO") == "1"
 
 
 def clip_ttl() -> int:

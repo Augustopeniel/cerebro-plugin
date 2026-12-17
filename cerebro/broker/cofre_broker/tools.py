@@ -78,7 +78,7 @@ def t_status(broker: Broker, args: dict[str, Any], cwd: str | None) -> str:
     s = broker.state()
     lines = [f"{s['name']} {s['version']} | {s['platform']} | servidor {s['server']}"]
     if not s["paired"]:
-        lines.append("aparelho: NÃO vinculado — use `pair`")
+        lines.append("aparelho: NÃO vinculado — rode /cerebro:cofre (vincular)")
     else:
         lines.append(f"aparelho: {s.get('device_name') or '-'} ({s.get('device')})")
     lines.append(f"chaves do aparelho: {s['keystore']}")
@@ -95,11 +95,11 @@ def t_status(broker: Broker, args: dict[str, Any], cwd: str | None) -> str:
         lines.append(f"[ERRO] servidor: {s['error']}")
     elif s["paired"]:
         if not s.get("configured"):
-            lines.append("cofre: ainda não configurado — use `setup` (só popups)")
+            lines.append("cofre: ainda não configurado — rode /cerebro:cofre (configurar, popups)")
         else:
             state = "DESTRAVADO" if s.get("unlocked") else "TRANCADO"
             lines.append(f"cofre: {state}, {s.get('total', 0)} credencial(is) visíveis")
-            if s.get("pending_shares"):
+            if s.get("pending_shares") and C.multi_user():
                 lines.append(
                     f"esperando a aprovação do dono: {s['pending_shares']} (veja `approvals`)"
                 )
@@ -196,7 +196,7 @@ def t_update(broker: Broker, args: dict[str, Any], cwd: str | None) -> str:
 
 def t_archive(broker: Broker, args: dict[str, Any], cwd: str | None) -> str:
     entry = broker.archive(_ref(args))
-    return f"'{entry.get('caminho')}' arquivada (nada foi apagado; `restore` desfaz)."
+    return f"'{entry.get('caminho')}' arquivada (nada foi apagado; acao=restore desfaz)."
 
 
 def t_restore(broker: Broker, args: dict[str, Any], cwd: str | None) -> str:
@@ -349,16 +349,16 @@ def t_pair(broker: Broker, args: dict[str, Any], cwd: str | None) -> str:
     state = broker.pair_wait(max(0, min(int(300 if wait is None else wait), 600)))
     if state == "aprovado":
         return (
-            "aparelho vinculado. Próximo passo: `setup` (1ª vez: senha do cofre e kit por "
-            "popup) ou `unlock`."
+            "aparelho vinculado. Próximo passo: configurar (1ª vez: `cerebro-plugin cofre setup`, "
+            "senha do cofre e kit por popup) ou `unlock`."
         )
     if state == "pendente":
         return (
             "aguardando aprovação: código mostrado na tela do usuário, com as impressões das "
             f"chaves para ele comparar com as do portal ({broker.url}/cofre, logado, com MFA). "
-            "Chame `pair` de novo para continuar esperando."
+            "Rode o vincular de novo para continuar esperando."
         )
-    return "o código venceu ou foi recusado: chame `pair` de novo para pedir outro."
+    return "o código venceu ou foi recusado: rode o vincular de novo para pedir outro."
 
 
 def t_setup(broker: Broker, args: dict[str, Any], cwd: str | None) -> str:
@@ -370,6 +370,18 @@ def t_setup(broker: Broker, args: dict[str, Any], cwd: str | None) -> str:
     )
 
 
+def t_organize(broker: Broker, args: dict[str, Any], cwd: str | None) -> str:
+    """`archive`, `restore` e `move` numa ferramenta só (frente J: catálogo menor)."""
+    action = str(args.get("acao") or "").strip()
+    found = ORGANIZE.get(action)
+    if found is None:
+        raise BrokerError(f"acao: uma de {', '.join(ORGANIZE)}")
+    return found(broker, args, cwd)
+
+
+ORGANIZE: dict[str, Handler] = {"archive": t_archive, "restore": t_restore, "move": t_move}
+
+# o que o Claude vê no catálogo (a ordem é a do catálogo)
 HANDLERS: dict[str, Handler] = {
     "status": t_status,
     "unlock": t_unlock,
@@ -378,9 +390,7 @@ HANDLERS: dict[str, Handler] = {
     "events": t_events,
     "store": t_store,
     "update": t_update,
-    "archive": t_archive,
-    "restore": t_restore,
-    "move": t_move,
+    "organize": t_organize,
     "import_env": t_import_env,
     "inject": t_inject,
     "copy": t_copy,
@@ -388,15 +398,21 @@ HANDLERS: dict[str, Handler] = {
     "ssh_list": t_ssh_list,
     "ssh_run": t_ssh_run,
     "ssh_run_script": t_ssh_run_script,
-    "pair": t_pair,
-    "setup": t_setup,
-    "approvals": t_approvals,
 }
+# fora do catálogo: a skill /cerebro:cofre chama pelo executável (`cerebro-plugin cofre pair`,
+# `... setup`), que fala com o broker pelo canal autenticado; `approvals` só no multiusuário
+HIDDEN: dict[str, Handler] = {"pair": t_pair, "setup": t_setup, "approvals": t_approvals}
+ALL: dict[str, Handler] = HANDLERS | HIDDEN
+
+
+def listed() -> frozenset[str]:
+    """Os nomes que o MCP aceita de um `tools/call`: só o que está no catálogo."""
+    return frozenset(s["name"] for s in catalog())
 
 
 def call_tool(broker: Broker, name: str, args: dict[str, Any], cwd: str | None) -> dict[str, Any]:
     """Roda a ferramenta e devolve {text, is_error}; a resposta passa pela máscara."""
-    handler = HANDLERS.get(name)
+    handler = ALL.get(name)
     if handler is None:
         return {"text": f"ferramenta desconhecida: {name}", "is_error": True}
     with broker.capture() as delivered:
@@ -413,173 +429,135 @@ def call_tool(broker: Broker, name: str, args: dict[str, Any], cwd: str | None) 
 
 
 # ----------------------------------------------------------- schemas -----
+# Frente J: o catálogo vai em toda sessão do Claude, então cada palavra paga contexto. As regras
+# que protegem o valor (nunca pedir na conversa, não ler a área de transferência) ficam; o resto
+# do "como usar" mora na skill /cerebro:cofre.
 
-_REF = {"type": "string", "description": "caminho da credencial, ex.: 'mcp/zabbix/ZABBIX_PASS'"}
+_REF = {"type": "string"}  # o caminho que o list_entries mostra
 _NO_ARGS = {"type": "object", "properties": {}}
+_INT = {"type": "integer"}
+_STR = {"type": "string"}
+
+
+def _ref_only() -> dict[str, Any]:
+    return {"type": "object", "properties": {"ref": _REF}, "required": ["ref"]}
+
 
 SCHEMAS: list[dict[str, Any]] = [
     {
         "name": "status",
         "inputSchema": _NO_ARGS,
-        "description": "Situação do cofre neste aparelho: vinculado, configurado, destravado, "
-        "quantas credenciais e o canal dos MCPs locais. Não pede senha. Comece aqui.",
+        "description": "Situação do cofre neste aparelho (vinculado, destravado, quantas "
+        "credenciais). Não pede senha. Comece aqui.",
     },
     {
         "name": "unlock",
         "inputSchema": _NO_ARGS,
-        "description": "Destrava o cofre: abre um popup NATIVO para o usuário digitar a senha do "
-        "cofre (eu nunca a vejo). As ferramentas de entrega destravam sozinhas.",
+        "description": "Destrava: senha e código num popup nativo, que eu não vejo. As entregas "
+        "destravam sozinhas.",
     },
-    {
-        "name": "lock",
-        "inputSchema": _NO_ARGS,
-        "description": "Tranca o cofre agora (encerra a sessão no servidor e esquece aqui).",
-    },
+    {"name": "lock", "inputSchema": _NO_ARGS, "description": "Tranca o cofre agora."},
     {
         "name": "list_entries",
-        "description": "Lista as credenciais visíveis neste aparelho com tipo, usuário, url, "
-        "versão e destinos — NUNCA o valor. Use para achar o 'ref' das outras.",
+        "description": "Credenciais visíveis: tipo, usuário, url, versão e destinos, NUNCA o "
+        "valor. O caminho (ex.: mcp/zabbix/ZABBIX_PASS) é o 'ref' das outras.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "group": {"type": "string", "description": "só este grupo, ex.: 'mcp/zabbix'"},
-                "archived": {"type": "boolean", "description": "incluir as arquivadas"},
+                "group": {"type": "string", "description": "ex.: mcp/zabbix"},
+                "archived": {"type": "boolean"},
             },
         },
     },
     {
         "name": "events",
-        "description": "Últimos eventos do cofre (gravar, entregar, destravar, recusas), sem "
-        "o valor.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "limit": {"type": "integer", "description": "quantos (padrão 20, máx. 200)"}
-            },
-        },
+        "description": "Últimos eventos do cofre, sem valores.",
+        "inputSchema": {"type": "object", "properties": {"limit": _INT}},
     },
     {
         "name": "store",
-        "description": "Grava uma credencial nova. O valor o usuário digita num popup mascarado "
-        "(eu não vejo), ou com generate=true o broker gera uma senha forte que "
-        "ninguém vê. NUNCA peça o valor na conversa.",
+        "description": "Grava credencial nova: o valor entra por popup mascarado, ou "
+        "generate=true gera uma senha forte. NUNCA peça o valor na conversa.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "grupo/NOME, ex.: 'api/GITHUB_PAT'"},
+                "path": {"type": "string", "description": "grupo/NOME, ex.: api/GITHUB_PAT"},
                 "kind": {"type": "string", "enum": list(KINDS)},
-                "username": {"type": "string"},
-                "url": {"type": "string"},
-                "description": {"type": "string"},
+                "username": _STR,
+                "url": _STR,
+                "description": _STR,
                 "confirmation": {
                     "type": "string",
                     "enum": list(AGENT_POLICIES),
-                    "description": "caixa de OK a cada uso (padrão) ou nenhuma depois do "
-                    "destrave; 'livre' e o escopo só o dono define",
+                    "description": "sempre (padrão): OK a cada uso",
                 },
-                "generate": {"type": "boolean", "description": "gerar senha forte em vez do popup"},
-                "length": {"type": "integer", "description": "tamanho da gerada (padrão 24)"},
+                "generate": {"type": "boolean"},
+                "length": _INT,
             },
             "required": ["path"],
         },
     },
     {
         "name": "update",
-        "description": "Troca o valor de uma credencial (vira versão nova): popup mascarado ou "
-        "generate=true. Nenhum valor passa por mim.",
+        "description": "Troca o valor (versão nova) por popup ou generate=true.",
         "inputSchema": {
             "type": "object",
-            "properties": {
-                "ref": _REF,
-                "generate": {"type": "boolean"},
-                "length": {"type": "integer"},
-            },
+            "properties": {"ref": _REF, "generate": {"type": "boolean"}, "length": _INT},
             "required": ["ref"],
         },
     },
     {
-        "name": "archive",
-        "description": "Arquiva uma credencial (nada se apaga; deixa de ser entregue). "
-        "'restore' desfaz.",
-        "inputSchema": {"type": "object", "properties": {"ref": _REF}, "required": ["ref"]},
-    },
-    {
-        "name": "restore",
-        "description": "Restaura uma credencial arquivada.",
-        "inputSchema": {"type": "object", "properties": {"ref": _REF}, "required": ["ref"]},
-    },
-    {
-        "name": "move",
-        "description": "Muda o caminho (grupo e/ou nome) de uma credencial.",
+        "name": "organize",
+        "description": "archive (deixa de entregar; nada se apaga), restore ou move "
+        "(novo caminho em new_path).",
         "inputSchema": {
             "type": "object",
             "properties": {
+                "acao": {"type": "string", "enum": list(ORGANIZE)},
                 "ref": _REF,
-                "new_path": {"type": "string", "description": "novo grupo/NOME"},
+                "new_path": _STR,
             },
-            "required": ["ref", "new_path"],
+            "required": ["acao", "ref"],
         },
     },
     {
         "name": "import_env",
-        "description": "Lê um .env local e grava cada variável secreta (nome com KEY, PASS, "
-        "SECRET…) como credencial 'grupo/NOME'. O broker lê o arquivo: eu só vejo "
-        "os nomes. Não altera o .env nem sobrescreve. Pede confirmação.",
+        "description": "Grava as variáveis secretas de um .env como 'grupo/NOME'. O broker lê o "
+        "arquivo; eu só vejo os nomes. Não altera o .env.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "caminho do .env"},
-                "group": {"type": "string", "description": "grupo no cofre, ex.: 'mcp/zabbix'"},
-                "names": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "só estas variáveis (padrão: as de nome secreto)",
-                },
+                "path": _STR,
+                "group": _STR,
+                "names": {"type": "array", "items": _STR},
             },
             "required": ["path", "group"],
         },
     },
     {
         "name": "inject",
-        "description": "Digita o valor no campo em FOCO, sem me devolver. Um popup pede o código "
-        "do app autenticador sempre (o usuário põe o cursor no campo e digita o código); terminal "
-        "e Claude são recusados. Se falhar, use 'copy'.",
-        "inputSchema": {"type": "object", "properties": {"ref": _REF}, "required": ["ref"]},
+        "description": "Digita o valor no campo em foco (o usuário confirma com o código). "
+        "Terminal e Claude são recusados.",
+        "inputSchema": _ref_only(),
     },
     {
         "name": "copy",
-        "description": "Copia o valor para a área de transferência por alguns segundos (limpa "
-        "depois). Não me devolve o valor. O usuário autoriza num popup (o código ou a caixa de "
-        "OK). Nunca leia a área de transferência depois.",
-        "inputSchema": {"type": "object", "properties": {"ref": _REF}, "required": ["ref"]},
+        "description": "Copia o valor por alguns segundos (o usuário autoriza). Nunca leia a área "
+        "de transferência.",
+        "inputSchema": _ref_only(),
     },
     {
         "name": "run",
-        "description": "Roda um comando (lista de argumentos, sem shell; o programa pelo nome, "
-        "achado no PATH, sem pasta) com credenciais no ambiente (um grupo ou caminhos; a "
-        "variável é o NOME). Devolve o código de saída e a saída com os valores mascarados "
-        "(••••). Programa novo para a credencial, a política 'sempre' e intérprete/shell "
-        "mostram ao usuário uma caixa (ou o código) com o programa e os argumentos.",
+        "description": "Roda um programa (do PATH, sem shell) com credenciais no ambiente (a "
+        "variável é o NOME). Devolve a saída com os valores mascarados.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "command": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "programa (só o nome, do PATH) e argumentos, ex.: ['gh', "
-                    "'api', 'user']",
-                },
-                "group": {"type": "string", "description": "todas as entradas diretas do grupo"},
-                "paths": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "caminhos das credenciais",
-                },
-                "timeout": {"type": "integer", "description": "segundos (padrão 120, máx. 600)"},
-                "cwd": {
-                    "type": "string",
-                    "description": "pasta de trabalho (padrão: a do projeto)",
-                },
+                "command": {"type": "array", "items": _STR},
+                "group": _STR,
+                "paths": {"type": "array", "items": _STR},
+                "timeout": _INT,
+                "cwd": _STR,
             },
             "required": ["command"],
         },
@@ -587,83 +565,44 @@ SCHEMAS: list[dict[str, Any]] = [
     {
         "name": "ssh_list",
         "inputSchema": _NO_ARGS,
-        "description": "Servidores SSH do cofre neste cérebro (credenciais 'ssh' e 'senha' com "
-        "url ssh://): usuário@host:porta, salto, se a chave do host está fixada e a regra. Sem "
-        "segredos.",
+        "description": "Servidores SSH do cofre (usuário@host:porta, salto, chave fixada).",
     },
     {
         "name": "ssh_run",
-        "description": "Roda um comando num servidor do cofre. A senha ou a chave (e as dos "
-        "saltos) vão direto ao ssh, sem passar por mim; o usuário autoriza com um OK por "
-        "servidor por dia. A chave do host é conferida antes; na 1ª conexão a um servidor, uma "
-        "caixa mostra a impressão da chave dele para o usuário confiar (fica gravada). "
-        "`sudo: true` roda como root com a senha do próprio servidor (sem eu ver). Host com "
-        "regra 'routeros-leitura' só aceita `/menu print|export` com palavras simples.",
+        "description": "Roda um comando num servidor do cofre; a senha ou chave vai direto ao "
+        "ssh, sem passar por mim. sudo=true roda como root.",
         "inputSchema": {
             "type": "object",
             "required": ["server", "command"],
             "properties": {
-                "server": {"type": "string", "description": "caminho da credencial ssh"},
-                "command": {"type": "string", "description": "comando remoto"},
-                "stdin": {"type": "string", "description": "entrada do comando (opcional)"},
-                "timeout": {"type": "integer", "description": "segundos (padrão 60, máx. 600)"},
-                "sudo": {
-                    "type": "boolean",
-                    "description": "rodar como root com a senha do servidor (sem stdin)",
-                },
+                "server": _STR,
+                "command": _STR,
+                "stdin": _STR,
+                "timeout": _INT,
+                "sudo": {"type": "boolean"},
             },
         },
     },
     {
         "name": "ssh_run_script",
-        "description": "Roda um script (várias linhas) num servidor do cofre, mandado pelo "
-        "stdin do shell remoto. Recusado em host só de leitura.",
+        "description": "Roda um script de várias linhas num servidor do cofre (pelo stdin do "
+        "shell remoto).",
         "inputSchema": {
             "type": "object",
             "required": ["server", "script"],
-            "properties": {
-                "server": {"type": "string", "description": "caminho da credencial ssh"},
-                "script": {"type": "string", "description": "o script"},
-                "shell": {"type": "string", "description": "shell remoto (padrão sh)"},
-                "timeout": {"type": "integer", "description": "segundos (padrão 120, máx. 600)"},
-            },
+            "properties": {"server": _STR, "script": _STR, "shell": _STR, "timeout": _INT},
         },
-    },
-    {
-        "name": "pair",
-        "description": "Vincula este aparelho ao cofre: pede um código, mostra-o na tela do "
-        "usuário (popup) com as impressões das chaves, abre o portal para ele aprovar (logado, "
-        "com MFA) e espera. O código não volta para mim.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "name": {
-                    "type": "string",
-                    "description": "nome do aparelho, ex.: 'Mac do Augusto'",
-                },
-                "wait": {
-                    "type": "integer",
-                    "description": "segundos esperando (padrão 300, máx. 600)",
-                },
-                "force": {
-                    "type": "boolean",
-                    "description": "vincular de novo um aparelho já vinculado",
-                },
-            },
-        },
-    },
-    {
-        "name": "setup",
-        "inputSchema": _NO_ARGS,
-        "description": "Configura o cofre na 1ª vez, só por popups: a pessoa cria a senha do "
-        "cofre (duas vezes), vê o kit de recuperação uma vez e digita o código do autenticador. "
-        "Você não recebe nada disso.",
-    },
-    {
-        "name": "approvals",
-        "inputSchema": _NO_ARGS,
-        "description": "O que espera a aprovação do dono (compartilhamentos e chaves de time "
-        "para membros novos), sem segredo. Aprovar é na caixa que aparece depois do destrave.",
     },
 ]
 assert [s["name"] for s in SCHEMAS] == list(HANDLERS)  # noqa: S101 (as duas listas andam juntas)
+
+APPROVALS_SCHEMA: dict[str, Any] = {
+    "name": "approvals",
+    "inputSchema": _NO_ARGS,
+    "description": "O que espera a aprovação do dono (compartilhamentos, chaves de time).",
+}
+
+
+def catalog() -> list[dict[str, Any]]:
+    """O catálogo do MCP; `approvals` só com o multiusuário religado (`COFRE_MULTIUSUARIO=1`)."""
+    return [*SCHEMAS, APPROVALS_SCHEMA] if C.multi_user() else list(SCHEMAS)

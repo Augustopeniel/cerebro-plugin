@@ -34,7 +34,7 @@ class McpServer:
         self.background = background  # há um broker de fundo desta versão para repassar
 
     def call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any] | None:
-        if name not in T.HANDLERS:
+        if name not in T.listed():  # só o catálogo (pair e setup são da skill, pelo executável)
             return None
         cwd = os.getcwd()
         outcome = None
@@ -75,7 +75,7 @@ class McpServer:
         if method == "ping":
             return _result(mid, {})
         if method == "tools/list":
-            return _result(mid, {"tools": T.SCHEMAS})
+            return _result(mid, {"tools": T.catalog()})
         if method == "tools/call":
             params = msg.get("params") or {}
             args = params.get("arguments") or {}
@@ -126,7 +126,7 @@ def main() -> None:
         channel.start()
         channel.wait_owner(1.0)  # o status já sai com o papel certo
     papel = "repassa ao broker de fundo" if background else "atende sozinho"
-    C.log(f"v{C.VERSION} pronto ({papel}) | {len(T.SCHEMAS)} ferramentas | servidor {broker.url}")
+    C.log(f"v{C.VERSION} pronto ({papel}) | {len(T.catalog())} ferramentas | servidor {broker.url}")
     try:
         McpServer(broker, channel, background).serve(sys.stdin, sys.stdout)
     finally:

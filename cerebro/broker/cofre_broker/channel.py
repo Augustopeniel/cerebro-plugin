@@ -118,7 +118,9 @@ def _broker_process(peer: PEER.Peer | None) -> bool:
     return bool(
         peer is not None
         and os.path.normcase(peer.exe) in _own_pythons()
-        and peer.is_module("cofre_broker.cli", frozenset({"mcp", "pair", "status", "fundo"}))
+        and peer.is_module(
+            "cofre_broker.cli", frozenset({"mcp", "pair", "status", "fundo", "setup"})
+        )
     )
 
 

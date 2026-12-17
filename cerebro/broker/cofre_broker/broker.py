@@ -262,8 +262,8 @@ class Broker:
                 self._client = self._load_client()
             if self._client is None:
                 raise BrokerError(
-                    "este aparelho ainda não está vinculado ao cofre: use a ferramenta `pair` "
-                    "ou o `setup` (1ª vez)"
+                    "este aparelho ainda não está vinculado ao cofre: rode /cerebro:cofre "
+                    "(vincular e, na 1ª vez, configurar)"
                 )
             return self._client
 
@@ -525,7 +525,10 @@ class Broker:
 
     def review_pending(self) -> int:
         """Depois de cada destrave: se algo espera o dono, um popup lista tudo e pede o código
-        do autenticador para aprovar. Cancelar deixa pendente; falha não atrapalha o destrave."""
+        do autenticador para aprovar. Cancelar deixa pendente; falha não atrapalha o destrave.
+        Com o cofre só do dono (padrão desde a 3.1.0), não há o que aprovar: nem consulta."""
+        if not C.multi_user():
+            return 0
         try:
             found = self.pending()
         except (BrokerError, VaultClientError) as exc:
